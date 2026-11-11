@@ -102,7 +102,8 @@ cp .env.example .env && chmod 600 .env    # fill in SELLERBOARD_DB_* and POWERBI
 uv run python run.py --init-db
 ```
 
-The staging MySQL must be reachable with `SELLERBOARD_DB_*`. The Power BI user needs only
+Staging is off by default: checked exports go straight to Power BI and no local MySQL is needed.
+Only with `SELLERBOARD_STAGING=on` must the staging MySQL be reachable with `SELLERBOARD_DB_*`. The Power BI user needs only
 `SELECT, INSERT` on `powerbidb.Uk_breakdown_data`.
 
 **Sellerboard sign-in.** Put `SELLERBOARD_LOGIN_EMAIL` / `SELLERBOARD_LOGIN_PASSWORD` in `.env`, then on the server run

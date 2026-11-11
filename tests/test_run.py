@@ -20,6 +20,7 @@ def local_env(monkeypatch):
     for key, value in {"HOST": "127.0.0.1", "PORT": "3310", "NAME": "sellerboard",
                        "USER": "tester", "PASSWORD": "not-a-real-password"}.items():
         monkeypatch.setenv(f"SELLERBOARD_DB_{key}", value)
+    monkeypatch.setenv("SELLERBOARD_STAGING", "on")
 
 
 @pytest.fixture

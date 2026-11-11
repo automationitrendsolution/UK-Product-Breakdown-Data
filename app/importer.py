@@ -75,7 +75,7 @@ class Importer:
 
     def init_database(self) -> None:
         if self.direct:
-            raise ConfigurationError("no staging database is configured (SELLERBOARD_DB_* not set), so there is "
+            raise ConfigurationError("no staging database is configured (set SELLERBOARD_STAGING=on and SELLERBOARD_DB_*), so there is "
                                      "nothing to create: runs send checked exports straight to Power BI")
         conn = db.connect(config.local_db_config())
         try:

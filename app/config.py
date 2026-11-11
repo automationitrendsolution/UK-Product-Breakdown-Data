@@ -238,10 +238,10 @@ def _db_config(label: str, prefix: str, defaults: dict[str, str]) -> DbConfig:
 
 
 def staging_configured() -> bool:
-    """Whether a staging database is used. Without one (no SELLERBOARD_DB_USER /
-    SELLERBOARD_DB_PASSWORD, or SELLERBOARD_STAGING=off), checked exports go straight
-    to Power BI."""
-    if (_env("SELLERBOARD_STAGING", "on") or "").lower() in ("off", "none", "false", "0", "no"):
+    """Whether a staging database is used. Staging is opt-in: only with
+    SELLERBOARD_STAGING=on and SELLERBOARD_DB_USER / SELLERBOARD_DB_PASSWORD set.
+    Otherwise (the default, as on the cron server) checked exports go straight to Power BI."""
+    if (_env("SELLERBOARD_STAGING", "off") or "").lower() not in ("on", "true", "1", "yes"):
         return False
     return bool(_env("SELLERBOARD_DB_USER") and _env("SELLERBOARD_DB_PASSWORD"))
 
@@ -257,7 +257,7 @@ def local_db_config() -> DbConfig:
 def powerbi_db_config() -> DbConfig:
     config = _db_config("Power BI database", "POWERBI_DB_", {"PORT": "3306"})
     try:
-        local = local_db_config()
+        local = local_db_config() if staging_configured() else None
     except ConfigurationError:
         local = None
     if local is not None and (config.user, config.password) == (local.user, local.password):

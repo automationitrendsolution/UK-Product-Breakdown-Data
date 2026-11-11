@@ -92,6 +92,7 @@ def sandbox(mysql_root, monkeypatch):
             monkeypatch.setenv(prefix + key, value)
     monkeypatch.setenv("POWERBI_DB_TABLE", "Uk_breakdown_data")
     monkeypatch.delenv("SELLERBOARD_ALLOWED_MARKETPLACES", raising=False)
+    monkeypatch.setenv("SELLERBOARD_STAGING", "on")
     try:
         yield Sandbox(root, database)
     finally:
@@ -266,8 +267,7 @@ def test_local_only_batch_is_never_sent_to_power_bi(sandbox, tmp_path):
 @pytest.fixture
 def direct(sandbox, monkeypatch):
     """Only POWERBI_DB_* configured, as on the cron server: no staging database."""
-    monkeypatch.setenv("SELLERBOARD_DB_USER", "")
-    monkeypatch.setenv("SELLERBOARD_DB_PASSWORD", "")
+    monkeypatch.setenv("SELLERBOARD_STAGING", "off")
     return sandbox
 
 
