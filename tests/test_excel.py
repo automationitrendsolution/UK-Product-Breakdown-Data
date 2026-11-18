@@ -193,3 +193,15 @@ def test_source_file_is_never_modified_or_deleted(tmp_path):
     before = path.read_bytes()
     excel.build_plan([path], D(2026, 10, 12), D(2026, 10, 15), UK_ONLY, tmp_path, "*.xlsx")
     assert path.exists() and path.read_bytes() == before
+
+
+def test_row_without_asin_is_left_out_and_does_not_block_the_file(tmp_path):
+    plan = plan_for(tmp_path, [sample_row(ASIN=None, SKU="no-asin-sku"), sample_row(SKU="good")])
+    assert [r.values["SKU"] for r in plan.rows] == ["good"]
+    assert plan.files[0].excluded_no_asin == ["no-asin-sku"]
+    assert plan.passed
+
+
+def test_row_without_asin_and_sku_is_still_rejected(tmp_path):
+    plan = plan_for(tmp_path, [sample_row(ASIN=None, SKU=None), sample_row(SKU="good")])
+    assert not plan.passed

@@ -317,6 +317,9 @@ def log_plan(plan: excel.ImportPlan) -> None:
                  parsed.excluded_by_date, dict(parsed.marketplace_counts.most_common()))
         if parsed.excluded_marketplaces:
             log.warning("  excluded (marketplace not in scope): %s", dict(parsed.excluded_marketplaces))
+        if parsed.excluded_no_asin:
+            log.warning("  excluded %d row(s) without an ASIN (cannot be keyed in Power BI); SKU(s): %s",
+                        len(parsed.excluded_no_asin), ", ".join(sorted(set(parsed.excluded_no_asin))))
     summary = plan.summary()
     log.info("rows: %d valid, %d duplicate, %d rejected; %d distinct ASINs", summary["rows_valid"],
              summary["rows_duplicate"], summary["rows_rejected"], summary["distinct_asins"])

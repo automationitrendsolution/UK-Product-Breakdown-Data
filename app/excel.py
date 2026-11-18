@@ -69,6 +69,7 @@ class ParsedFile:
     excluded_by_date: int = 0
     marketplace_counts: Counter = field(default_factory=Counter)  # rows in date range
     excluded_marketplaces: Counter = field(default_factory=Counter)
+    excluded_no_asin: list[str] = field(default_factory=list)  # SKUs of rows without an ASIN
     data_min_date: dt.date | None = None
     data_max_date: dt.date | None = None
 
@@ -130,6 +131,7 @@ class ImportPlan:
                     "rows_in_scope": len(f.rows),
                     "excluded_by_date": f.excluded_by_date,
                     "excluded_marketplaces": dict(f.excluded_marketplaces),
+                    "excluded_no_asin": f.excluded_no_asin,
                     "marketplaces_in_date_range": dict(f.marketplace_counts),
                     "data_dates": [_iso(f.data_min_date), _iso(f.data_max_date)],
                     "unknown_headers": f.unknown_headers,
@@ -391,6 +393,12 @@ def parse_file(path: Path, start: dt.date, end: dt.date, marketplaces: Iterable[
             except ValueError as exc:
                 row.values[column.name] = None
                 row.reject(str(exc))
+        # A product line Sellerboard exports without an ASIN cannot be keyed in Power BI
+        # (Date/Marketplace/ASIN/SKU); leave it out rather than block the whole file.
+        if (row.values.get("ASIN") is None and row.values.get("SKU") is not None
+                and not any(e.startswith("ASIN") for e in row.errors)):
+            parsed.excluded_no_asin.append(row.values["SKU"])
+            continue
         for name in ("ASIN", "SKU"):
             if row.values.get(name) is None and not any(e.startswith(name) for e in row.errors):
                 row.reject(f"{name} is blank")
