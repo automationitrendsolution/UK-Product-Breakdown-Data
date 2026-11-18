@@ -5,7 +5,7 @@
   "account_opener": "a[data-accountfilter-opener]",
   "dashboard_url": "https://app.sellerboard.com/en/dashboard",
   "reports_url": "https://app.sellerboard.com/en/export",
-  "download_timeout_seconds": 600,
+  "download_timeout_seconds": 1200,
   "notices": ["sellerboard MCP update"],
   "export_steps": [
     {"action": "click", "selector": "text=\"Dashboard by product\""},

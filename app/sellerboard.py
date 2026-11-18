@@ -352,6 +352,16 @@ def _run_step(page, step: dict, values: dict, number: int) -> None:
         raise ConfigurationError(f"selectors.json step {number}: unknown action {action!r}")
 
 
+def _cancel_export(page) -> None:
+    """Press Cancel on Sellerboard's "Downloading" pop-up, so an export we stopped waiting
+    for is not left preparing in Sellerboard's queue ahead of the next run's export."""
+    try:
+        page.get_by_role("button", name="Cancel", exact=True).first.click(timeout=5_000)
+        log.info("cancelled the unfinished Sellerboard export")
+    except Exception:
+        pass
+
+
 def fetch_report(settings: Settings, start: dt.date, end: dt.date, *, headless: bool = True) -> Path:
     """Export "Dashboard by product" for start..end (both included) into data/incoming/.
 
@@ -406,6 +416,7 @@ def fetch_report(settings: Settings, start: dt.date, end: dt.date, *, headless: 
             return target
         except PlaywrightTimeout:
             shot = _screenshot(page, settings, "download-timeout")
+            _cancel_export(page)
             raise DownloadFailed(f"no download within {timeout_ms // 1000}s; see {shot}") from None
         except PlaywrightError as exc:
             raise DownloadFailed(f"browser error: {exc}") from None

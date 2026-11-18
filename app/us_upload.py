@@ -147,7 +147,7 @@ def _move(path: Path, folder: Path) -> None:
 def run(args, settings: Settings, download: Callable[[dt.date, dt.date], Path]) -> tuple[int, str]:
     """One US run for run.py (args: no_fetch, fetch_only, dry_run, start_date, end_date, no_lock).
     ``download(start, end)`` exports the Sellerboard report into data/us/incoming/."""
-    lock = None if args.no_lock else RunLock(settings.log_dir / ".us-upload.lock")
+    lock = None if args.no_lock else RunLock(settings.log_dir / ".run.lock")  # shared with UK: one Sellerboard login, one export at a time
     if lock:
         lock.__enter__()
     try:
