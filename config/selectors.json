@@ -1,5 +1,5 @@
 {
-  "_help": "Reports > Dashboard by product for the Uk-AMZ account, Excel, with the detailed breakdown. Recorded from the live page on 2026-10-20. Values may use {start:%d/%m/%Y}, {end:%d/%m/%Y}, {start_ts}, {end_ts} (UTC-midnight timestamps). Never press Enter in the date boxes: it submits the form with the old dates.",
+  "_help": "Reports > Dashboard by product for the Uk-AMZ account, Excel, with the detailed breakdown. Recorded from the live page on 2026-10-20. Values may use {start:%d/%m/%Y}, {end:%d/%m/%Y}, {start_ts}, {end_ts} (UTC-midnight timestamps). Never press Enter in the date boxes: it submits the form with the old dates. A selector may be a list of alternatives: the first one found on the page is used.",
   "verified": true,
   "account": "Uk-AMZ",
   "account_opener": "a[data-accountfilter-opener]",
@@ -8,7 +8,7 @@
   "download_timeout_seconds": 1200,
   "notices": ["sellerboard MCP update"],
   "export_steps": [
-    {"action": "click", "selector": "text=\"Dashboard by product\""},
+    {"action": "click", "selector": ["text=\"Dashboard by product\"", "text=/dashboard\\s*by\\s*products?/i"]},
     {"action": "fill", "selector": "input[name=daterangepicker_start]", "value": "{start:%d/%m/%Y}"},
     {"action": "fill", "selector": "input[name=daterangepicker_end]", "value": "{end:%d/%m/%Y}"},
     {"action": "click", "selector": "text=\"Select the file format\""},

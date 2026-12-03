@@ -272,6 +272,16 @@ def _screenshot(page, settings: Settings, name: str) -> Path:
     return path
 
 
+def _page_hint(page, limit: int = 300) -> str:
+    """The start of the page's visible text, for the error line in cron.log, so a failure
+    says what was on screen without opening the screenshot on the server."""
+    try:
+        text = " ".join(page.inner_text("body", timeout=5_000).split())
+    except Exception:
+        return ""
+    return f'; page shows: "{text[:limit]}{"..." if len(text) > limit else ""}"'
+
+
 # Closes the floating box around the notice text: its close control when there is one,
 # then hides the box anyway, so it can no longer cover the export form.
 _CLOSE_NOTICE_JS = """(text) => {
@@ -312,6 +322,7 @@ def _ensure_account(page, selectors: dict, settings: Settings) -> None:
     wanted = settings.account or selectors.get("account")
     if not wanted:
         return
+    _dismiss_leftover_export(page)
     opener = page.locator(selectors["account_opener"]).first
     if opener.inner_text().strip() == wanted:
         return
@@ -326,9 +337,19 @@ def _ensure_account(page, selectors: dict, settings: Settings) -> None:
     log.info("switched Sellerboard account to %s", wanted)
 
 
+def _locate(page, selector: str | list[str]):
+    """One selector, or a list of alternatives (the first one on the page is used), so a
+    small wording change on Sellerboard's page does not stop the export."""
+    alternatives = [selector] if isinstance(selector, str) else list(selector)
+    locator = page.locator(alternatives[0])
+    for alternative in alternatives[1:]:
+        locator = locator.or_(page.locator(alternative))
+    return locator.first
+
+
 def _run_step(page, step: dict, values: dict, number: int) -> None:
     action = step["action"]
-    target = page.locator(step["selector"]).first
+    target = _locate(page, step["selector"])
     value = str(step.get("value", "")).format(**values)
     if action == "click":
         target.click(timeout=30_000)
@@ -362,6 +383,19 @@ def _cancel_export(page) -> None:
         pass
 
 
+def _dismiss_leftover_export(page) -> None:
+    """A "Downloading" pop-up left by an earlier run that was stopped (cron timeout, crash)
+    covers the export list and the account menu: cancel it before using the page."""
+    try:
+        if page.get_by_text("Downloading", exact=False).first.is_visible() and \
+                page.get_by_role("button", name="Cancel", exact=True).first.is_visible():
+            log.warning("an earlier Sellerboard export was still open; cancelling it")
+            _cancel_export(page)
+            page.wait_for_load_state("networkidle", timeout=30_000)
+    except Exception:
+        pass
+
+
 def fetch_report(settings: Settings, start: dt.date, end: dt.date, *, headless: bool = True) -> Path:
     """Export "Dashboard by product" for start..end (both included) into data/incoming/.
 
@@ -388,14 +422,37 @@ def fetch_report(settings: Settings, start: dt.date, end: dt.date, *, headless: 
         page = context.new_page()
         _close_notices(page, selectors)
         try:
-            _goto(page, selectors["reports_url"])
-            _ensure_account(page, selectors, settings)
+            # Timeouts here are about reaching the export form as the right account, not the
+            # download: report them as such (they used to read "no download within ...s").
+            stage = "opening the export page"
+            try:
+                _goto(page, selectors["reports_url"])
+                stage = f"switching to account {settings.account or selectors.get('account')!r}"
+                _ensure_account(page, selectors, settings)
+            except PlaywrightTimeout as exc:
+                shot = _screenshot(page, settings, "account-switch")
+                first_line = str(exc).splitlines()[0] if str(exc) else "timeout"
+                raise PageChanged(f"timed out {stage} at {page.url} ({first_line}){_page_hint(page)}; "
+                                  f"see {shot}") from None
+            _dismiss_leftover_export(page)
             for number, step in enumerate(steps, 1):
                 try:
-                    _run_step(page, step, values, number)
+                    try:
+                        _run_step(page, step, values, number)
+                    except PlaywrightTimeout:
+                        if number != 1:
+                            raise
+                        # Right after an account switch the export list is sometimes not shown
+                        # yet: load the export page once more before giving up.
+                        log.warning("export step 1 not found; reloading the export page once")
+                        _goto(page, selectors["reports_url"])
+                        _dismiss_leftover_export(page)
+                        _run_step(page, step, values, number)
                 except PlaywrightTimeout:
+                    hint = _page_hint(page)
                     shot = _screenshot(page, settings, "page-changed")
-                    raise PageChanged(f"export step {number} ({step['selector']}) not found at {page.url}; see {shot}") from None
+                    raise PageChanged(f"export step {number} ({step['selector']}) not found at {page.url}{hint}; "
+                                      f"see {shot}") from None
                 except PageChanged as exc:
                     shot = _screenshot(page, settings, "page-changed")
                     raise PageChanged(f"{exc}; see {shot}") from None
@@ -415,9 +472,10 @@ def fetch_report(settings: Settings, start: dt.date, end: dt.date, *, headless: 
             log.info("downloaded %s", target.name)
             return target
         except PlaywrightTimeout:
+            hint = _page_hint(page)
             shot = _screenshot(page, settings, "download-timeout")
             _cancel_export(page)
-            raise DownloadFailed(f"no download within {timeout_ms // 1000}s; see {shot}") from None
+            raise DownloadFailed(f"no download within {timeout_ms // 1000}s{hint}; see {shot}") from None
         except PlaywrightError as exc:
             raise DownloadFailed(f"browser error: {exc}") from None
         finally:
