@@ -252,8 +252,31 @@ def _open(p, settings: Settings, headless: bool):
     return browser, context
 
 
-def _goto(page, url: str) -> None:
-    page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+# Chromium's words for "this navigation was replaced by another one" (the page reloading itself).
+_NAVIGATION_REPLACED = ("net::ERR_ABORTED", "interrupted by another navigation", "frame was detached")
+
+
+def _goto(page, url: str, attempts: int = 3) -> None:
+    """Load url. When the page is navigating by itself at that moment (Sellerboard reloads
+    after an account switch), that navigation cancels ours: wait for it to end and retry."""
+    from playwright.sync_api import Error as PlaywrightError
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+    for attempt in range(1, attempts + 1):
+        try:
+            page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+            break
+        except PlaywrightTimeout:
+            raise
+        except PlaywrightError as exc:
+            if attempt == attempts or not any(words in str(exc) for words in _NAVIGATION_REPLACED):
+                raise
+            log.info("the page was reloading by itself while opening %s; trying again", url)
+            try:
+                page.wait_for_load_state("load", timeout=60_000)
+            except PlaywrightError:
+                pass
+            page.wait_for_timeout(2_000)
     page.wait_for_load_state("networkidle", timeout=60_000)
     if is_login_page(page.url):
         raise SignInNeeded("Sellerboard ended the saved session: run `python run.py --login`")
@@ -340,9 +363,20 @@ def _choose_account(page, selectors: dict, wanted: str) -> None:
         page.locator(selectors["account_opener"]).first.click(timeout=15_000)
         entry.click(timeout=15_000)
     except PlaywrightTimeout as exc:
-        log.warning("the account menu did not respond (%s); clicking %r directly", str(exc).splitlines()[0], wanted)
+        log.warning("the account menu did not respond (%s); clicking %r directly", _timeout_reason(exc), wanted)
         page.keyboard.press("Escape")
         entry.dispatch_event("click", timeout=15_000)
+    # The page now switches the account and reloads itself: let that finish before going on.
+    page.wait_for_timeout(2_000)
+    page.wait_for_load_state("load", timeout=60_000)
+
+
+def _timeout_reason(exc) -> str:
+    """The first line of a Playwright timeout, plus the line naming what covered the target
+    ("<div ...> intercepts pointer events"), so cron.log says what was in the way."""
+    lines = [line.strip(" -") for line in str(exc).splitlines() if line.strip()]
+    covering = next((line for line in reversed(lines) if "intercepts pointer events" in line), "")
+    return f"{lines[0] if lines else 'timeout'}{'; ' + covering[:200] if covering else ''}"
 
 
 def _ensure_account(page, selectors: dict, settings: Settings) -> None:
@@ -369,7 +403,7 @@ def _ensure_account(page, selectors: dict, settings: Settings) -> None:
             if attempt == 2:
                 raise
             log.warning("switching to account %r timed out (%s); reloading and trying once more",
-                        wanted, str(exc).splitlines()[0])
+                        wanted, _timeout_reason(exc))
         _goto(page, selectors["reports_url"])
         _dismiss_leftover_export(page)
         current = _current_account(page, selectors)
@@ -483,7 +517,7 @@ def fetch_report(settings: Settings, start: dt.date, end: dt.date, *, headless: 
                 _ensure_account(page, selectors, settings)
             except PlaywrightTimeout as exc:
                 shot = _screenshot(page, settings, "account-switch")
-                first_line = str(exc).splitlines()[0] if str(exc) else "timeout"
+                first_line = _timeout_reason(exc)
                 raise PageChanged(f"timed out {stage} at {page.url} ({first_line}){_page_hint(page)}; "
                                   f"see {shot}") from None
             _dismiss_leftover_export(page)

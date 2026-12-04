@@ -153,3 +153,45 @@ def test_downloading_popup_that_fades_in_late_is_cancelled():
             assert page.locator("#popup").count() == 0
         finally:
             browser.close()
+
+
+class _ReloadingPage:
+    """Stands in for a page whose own reload (after an account switch) cancels goto()."""
+    def __init__(self, failures, message="Page.goto: net::ERR_ABORTED at https://app.sellerboard.com/en/export"):
+        self.failures, self.message, self.calls, self.url = failures, message, 0, "https://app.sellerboard.com/en/export"
+
+    def goto(self, url, **_):
+        from playwright.sync_api import Error
+        self.calls += 1
+        if self.calls <= self.failures:
+            raise Error(self.message)
+
+    def wait_for_load_state(self, *_, **__):
+        pass
+
+    def wait_for_timeout(self, _):
+        pass
+
+
+def test_goto_waits_out_the_pages_own_reload():
+    page = _ReloadingPage(failures=1)
+    sellerboard._goto(page, page.url)
+    assert page.calls == 2
+
+
+def test_goto_gives_up_after_repeated_aborts_and_on_other_errors():
+    from playwright.sync_api import Error
+
+    with pytest.raises(Error, match="ERR_ABORTED"):
+        sellerboard._goto(_ReloadingPage(failures=5), "https://app.sellerboard.com/en/export")
+    page = _ReloadingPage(failures=1, message="Page.goto: net::ERR_NAME_NOT_RESOLVED")
+    with pytest.raises(Error, match="NAME_NOT_RESOLVED"):
+        sellerboard._goto(page, page.url)
+    assert page.calls == 1
+
+
+def test_timeout_reason_names_what_covers_the_target():
+    exc = Exception("Locator.click: Timeout 15000ms exceeded.\nCall log:\n  - waiting for locator\n"
+                    '  - <div class="modal-backdrop fade in"></div> intercepts pointer events\n  - retrying click action')
+    assert sellerboard._timeout_reason(exc) == ('Locator.click: Timeout 15000ms exceeded.; '
+                                                '<div class="modal-backdrop fade in"></div> intercepts pointer events')
