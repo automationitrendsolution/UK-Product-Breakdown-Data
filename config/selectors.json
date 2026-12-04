@@ -3,6 +3,7 @@
   "verified": true,
   "account": "Uk-AMZ",
   "account_opener": "a[data-accountfilter-opener]",
+  "account_item": "[data-accountfilter-dropdown] a[data-account]",
   "dashboard_url": "https://app.sellerboard.com/en/dashboard",
   "reports_url": "https://app.sellerboard.com/en/export",
   "download_timeout_seconds": 1200,

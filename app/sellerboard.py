@@ -16,6 +16,7 @@ import calendar
 import datetime as dt
 import json
 import os
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -317,24 +318,68 @@ def _template_values(start: dt.date, end: dt.date) -> dict:
             "end_ts": calendar.timegm(end.timetuple())}
 
 
+ACCOUNT_ITEM = "[data-accountfilter-dropdown] a[data-account]"  # one entry per account in the account menu
+
+
+def _current_account(page, selectors: dict) -> str:
+    return page.locator(selectors["account_opener"]).first.inner_text(timeout=30_000).strip()
+
+
+def _choose_account(page, selectors: dict, wanted: str) -> None:
+    """Open the account menu and click ``wanted``. If something covers the menu (a pop-up,
+    a notice) and the clicks time out, the entry is clicked directly, as the page's own
+    script only needs the click on that link."""
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+    entries = page.locator(selectors.get("account_item", ACCOUNT_ITEM))
+    entry = entries.filter(has_text=re.compile(rf"^\s*{re.escape(wanted)}\s*$")).first
+    if not entry.count():
+        names = [" ".join(t.split()) for t in entries.all_text_contents()]
+        raise PageChanged(f"Sellerboard account {wanted!r} is not in the account menu (found: {', '.join(names) or 'none'})")
+    try:
+        page.locator(selectors["account_opener"]).first.click(timeout=15_000)
+        entry.click(timeout=15_000)
+    except PlaywrightTimeout as exc:
+        log.warning("the account menu did not respond (%s); clicking %r directly", str(exc).splitlines()[0], wanted)
+        page.keyboard.press("Escape")
+        entry.dispatch_event("click", timeout=15_000)
+
+
 def _ensure_account(page, selectors: dict, settings: Settings) -> None:
-    """Switch Sellerboard to the configured account (e.g. Uk-AMZ) if another one is selected."""
+    """Switch Sellerboard to the configured account (e.g. Uk-AMZ) if another one is selected.
+
+    The account is chosen for the whole login, not for this browser only, so the other job
+    (UK/US) normally leaves its own account selected. A switch that times out or does not
+    take is tried once more on a freshly loaded export page.
+    """
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
     wanted = settings.account or selectors.get("account")
     if not wanted:
         return
     _dismiss_leftover_export(page)
-    opener = page.locator(selectors["account_opener"]).first
-    if opener.inner_text().strip() == wanted:
+    current = _current_account(page, selectors)
+    if current == wanted:
         return
-    opener.click(timeout=30_000)
-    page.get_by_text(wanted, exact=True).first.click(timeout=30_000)
-    page.wait_for_load_state("networkidle", timeout=90_000)
-    _goto(page, selectors["reports_url"])
-    current = page.locator(selectors["account_opener"]).first.inner_text().strip()
-    if current != wanted:
-        shot = _screenshot(page, settings, "account-switch")
-        raise PageChanged(f"could not switch to Sellerboard account {wanted!r} (still {current!r}); see {shot}")
-    log.info("switched Sellerboard account to %s", wanted)
+    for attempt in (1, 2):
+        try:
+            _choose_account(page, selectors, wanted)
+            page.wait_for_load_state("networkidle", timeout=90_000)
+        except PlaywrightTimeout as exc:
+            if attempt == 2:
+                raise
+            log.warning("switching to account %r timed out (%s); reloading and trying once more",
+                        wanted, str(exc).splitlines()[0])
+        _goto(page, selectors["reports_url"])
+        _dismiss_leftover_export(page)
+        current = _current_account(page, selectors)
+        if current == wanted:
+            log.info("switched Sellerboard account to %s", wanted)
+            return
+        log.warning("account is still %r after choosing %r", current, wanted)
+    shot = _screenshot(page, settings, "account-switch")
+    raise PageChanged(f"could not switch to Sellerboard account {wanted!r} (still {current!r}){_page_hint(page)}; "
+                      f"see {shot}")
 
 
 def _locate(page, selector: str | list[str]):
@@ -377,23 +422,30 @@ def _cancel_export(page) -> None:
     """Press Cancel on Sellerboard's "Downloading" pop-up, so an export we stopped waiting
     for is not left preparing in Sellerboard's queue ahead of the next run's export."""
     try:
-        page.get_by_role("button", name="Cancel", exact=True).first.click(timeout=5_000)
+        page.get_by_role("button", name="Cancel", exact=True).filter(visible=True).first.click(timeout=5_000)
         log.info("cancelled the unfinished Sellerboard export")
     except Exception:
         pass
 
 
-def _dismiss_leftover_export(page) -> None:
+def _dismiss_leftover_export(page, wait_ms: int = 3_000) -> None:
     """A "Downloading" pop-up left by an earlier run that was stopped (cron timeout, crash)
-    covers the export list and the account menu: cancel it before using the page."""
+    covers the export list and the account menu: cancel it before using the page.
+
+    The pop-up fades in a moment after the page has loaded, so this waits ``wait_ms`` for
+    it; and only a visible one counts (the page always holds a hidden copy).
+    """
+    popup = page.get_by_text("Downloading").filter(visible=True).first
     try:
-        if page.get_by_text("Downloading", exact=False).first.is_visible() and \
-                page.get_by_role("button", name="Cancel", exact=True).first.is_visible():
-            log.warning("an earlier Sellerboard export was still open; cancelling it")
-            _cancel_export(page)
-            page.wait_for_load_state("networkidle", timeout=30_000)
+        popup.wait_for(state="visible", timeout=wait_ms)
     except Exception:
-        pass
+        return
+    log.warning("an earlier Sellerboard export was still open; cancelling it")
+    _cancel_export(page)
+    try:
+        popup.wait_for(state="hidden", timeout=30_000)
+    except Exception:
+        page.keyboard.press("Escape")  # no Cancel button: close the pop-up so it stops covering the page
 
 
 def fetch_report(settings: Settings, start: dt.date, end: dt.date, *, headless: bool = True) -> Path:

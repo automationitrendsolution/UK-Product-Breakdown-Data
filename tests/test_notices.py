@@ -69,3 +69,87 @@ def test_leftover_downloading_popup_is_cancelled():
             assert page.get_by_role("button", name="Cancel").count() == 1
         finally:
             browser.close()
+
+
+# The account menu as Sellerboard renders it (recorded 2026-12-04): the opener shows the
+# current account, the dropdown holds one a[data-account] per account, and choosing one
+# reloads the page as that account.
+ACCOUNT_PAGE = """<html><body>
+<li data-accountfilter>
+  <a href="#" data-accountfilter-opener onclick="document.querySelector('[data-accountfilter-dropdown]').style.display='block'">
+    <span class="current-account-name privacyBlock"> {current} </span></a>
+  <div data-accountfilter-dropdown style="display:none"><ul>
+    <li><a href="#" data-account="ud" onclick="pick(this)"><span> Summary Dashboard </span></a></li>
+    <li><a href="#" data-account="in" onclick="pick(this)"><span><span class="privacyBlock text-line">Amazon IN</span></span></a></li>
+    <li><a href="#" data-account="uk" onclick="pick(this)"><span><span class="privacyBlock text-line">Uk-AMZ</span></span></a></li>
+    <li><a href="#" data-account="us" onclick="pick(this)"><span><span class="privacyBlock text-line">premiumcarproduct@gmail.com</span></span></a></li>
+  </ul></div>
+</li>
+{cover}
+<script>function pick(a) { document.querySelector('.current-account-name').textContent = a.textContent.trim();
+  document.querySelector('[data-accountfilter-dropdown]').style.display = 'none'; }</script>
+</body></html>"""
+SELECTORS = {"account": "Uk-AMZ", "account_opener": "a[data-accountfilter-opener]",
+             "reports_url": "https://app.sellerboard.com/en/export"}
+
+
+def _account_page(p, html):
+    browser = p.chromium.launch(headless=True)
+    page = browser.new_page()
+    page.set_content(html)
+    return browser, page
+
+
+@pytest.mark.parametrize("cover", ["", '<div style="position:fixed;inset:0;z-index:99;background:#fff">Please wait</div>'],
+                         ids=["menu-free", "menu-covered"])
+def test_account_is_switched_even_when_something_covers_the_menu(monkeypatch, tmp_path, cover):
+    from types import SimpleNamespace
+
+    from playwright.sync_api import sync_playwright
+
+    monkeypatch.setattr(sellerboard, "_goto", lambda page, url: None)
+    settings = SimpleNamespace(account=None, screenshot_dir=tmp_path)
+    with sync_playwright() as p:
+        browser, page = _account_page(p, ACCOUNT_PAGE.replace("{current}", "premiumcarproduct@gmail.com").replace("{cover}", cover))
+        try:
+            sellerboard._ensure_account(page, SELECTORS, settings)
+            assert sellerboard._current_account(page, SELECTORS) == "Uk-AMZ"
+            settings.account = "premiumcarproduct@gmail.com"   # and back, as the US job does
+            sellerboard._ensure_account(page, SELECTORS, settings)
+            assert sellerboard._current_account(page, SELECTORS) == "premiumcarproduct@gmail.com"
+        finally:
+            browser.close()
+
+
+def test_unknown_account_names_the_accounts_found(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from playwright.sync_api import sync_playwright
+
+    monkeypatch.setattr(sellerboard, "_goto", lambda page, url: None)
+    with sync_playwright() as p:
+        browser, page = _account_page(p, ACCOUNT_PAGE.replace("{current}", "Amazon IN").replace("{cover}", ""))
+        try:
+            with pytest.raises(sellerboard.PageChanged, match="'Uk-AMZX' is not in the account menu.*Amazon IN"):
+                sellerboard._ensure_account(page, SELECTORS, SimpleNamespace(account="Uk-AMZX", screenshot_dir=tmp_path))
+        finally:
+            browser.close()
+
+
+def test_downloading_popup_that_fades_in_late_is_cancelled():
+    """The page keeps a hidden copy of the pop-up and shows it a moment after loading."""
+    from playwright.sync_api import sync_playwright
+
+    html = """<html><body><h4 id="hidden-copy" style="display:none">Downloading</h4>
+    <div id="popup" style="display:none;position:fixed;inset:0;background:#fff"><h4>Downloading</h4>
+      <button onclick="document.getElementById('popup').remove()">Cancel</button></div>
+    <script>setTimeout(() => document.getElementById('popup').style.display = 'block', 800)</script></body></html>"""
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            page = browser.new_page()
+            page.set_content(html)
+            sellerboard._dismiss_leftover_export(page)
+            assert page.locator("#popup").count() == 0
+        finally:
+            browser.close()
